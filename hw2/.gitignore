@@ -1,0 +1,16 @@
+# Generated OpenAPI code (must be generated via `make generate` / `go generate ./...`)
+internal/generated/
+
+# Build outputs
+bin/
+server
+*.exe
+*.test
+*.out
+coverage.html
+
+# Environment & IDE files
+.env
+.DS_Store
+.idea/
+.vscode/

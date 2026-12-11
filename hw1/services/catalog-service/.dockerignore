@@ -1,0 +1,4 @@
+catalog-service
+*.test
+*.out
+.DS_Store

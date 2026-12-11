@@ -1,0 +1,10 @@
+# Demo UI and personal defense notes (not part of homework submissions)
+demo-ui/
+**/DEFENSE.md
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo

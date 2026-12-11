@@ -1,0 +1,125 @@
+@startuml er-diagram
+!theme plain
+hide circle
+skinparam linetype polyline
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Helvetica"
+skinparam defaultFontSize 12
+skinparam nodesep 55
+skinparam ranksep 65
+skinparam packageStyle rectangle
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #334155
+  HeaderBackgroundColor #E2E8F0
+  FontColor #0F172A
+  AttributeFontColor #1E293B
+  ArrowColor #475569
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+  FontColor #1E293B
+}
+
+title Flight Booking System — Strict 3NF ER Diagram (Database-per-Service)
+
+package "flight-db (PostgreSQL 16 :5434)" #EFF6FF {
+  entity "airlines" as airlines {
+    * **code** : CHAR(2) [PK]
+    --
+    * name : VARCHAR(120) [NOT NULL]
+    * created_at : TIMESTAMPTZ [NOT NULL]
+  }
+
+  entity "airports" as airports {
+    * **iata_code** : CHAR(3) [PK]
+    --
+    * name : VARCHAR(150) [NOT NULL]
+    * city : VARCHAR(100) [NOT NULL]
+    * country : VARCHAR(100) [NOT NULL]
+    * timezone : VARCHAR(64) [NOT NULL]
+    * created_at : TIMESTAMPTZ [NOT NULL]
+  }
+
+  entity "flights" as flights {
+    * **id** : UUID [PK]
+    --
+    * flight_number : VARCHAR(16) [NOT NULL, UQ1]
+    * airline_code : CHAR(2) [FK -> airlines.code]
+    * origin_iata : CHAR(3) [FK -> airports.iata_code]
+    * destination_iata : CHAR(3) [FK -> airports.iata_code]
+    * departure_date : DATE [GENERATED STORED, UQ1]
+    * departure_time : TIMESTAMPTZ [NOT NULL]
+    * arrival_time : TIMESTAMPTZ [NOT NULL]
+    * total_seats : INTEGER [CHECK > 0]
+    * available_seats : INTEGER [CHECK 0..total_seats]
+    * price_minor : BIGINT [CHECK > 0]
+    * currency : CHAR(3) [NOT NULL, DEFAULT 'RUB']
+    * status : VARCHAR(20) [SCHEDULED|DEPARTED|CANCELLED|COMPLETED]
+    * created_at : TIMESTAMPTZ [NOT NULL]
+    * updated_at : TIMESTAMPTZ [NOT NULL]
+  }
+
+  entity "seat_reservations" as seat_reservations {
+    * **id** : UUID [PK]
+    --
+    * flight_id : UUID [FK -> flights.id]
+    * booking_id : UUID [NOT NULL, UNIQUE]
+    * seat_count : INTEGER [CHECK > 0]
+    * status : VARCHAR(20) [ACTIVE|RELEASED|EXPIRED]
+    * created_at : TIMESTAMPTZ [NOT NULL]
+    * updated_at : TIMESTAMPTZ [NOT NULL]
+  }
+
+  note right of flights
+    **flights Table Constraints**
+    • UNIQUE (flight_number, departure_date)
+    • CHECK (origin_iata <> destination_iata)
+    • CHECK (arrival_time > departure_time)
+    • CHECK (total_seats > 0)
+    • CHECK (available_seats >= 0
+      AND available_seats <= total_seats)
+    • CHECK (price_minor > 0)
+  end note
+}
+
+package "booking-db (PostgreSQL 16 :5433)" #ECFDF5 {
+  entity "bookings" as bookings {
+    * **id** : UUID [PK]
+    --
+    * user_id : VARCHAR(128) [NOT NULL]
+    * flight_id : UUID [NOT NULL, logical ref]
+    * passenger_name : VARCHAR(200) [NOT NULL]
+    * passenger_email : VARCHAR(255) [NOT NULL]
+    * seat_count : INTEGER [CHECK > 0]
+    * total_price_minor : BIGINT [CHECK > 0]
+    * currency : CHAR(3) [NOT NULL, DEFAULT 'RUB']
+    * status : VARCHAR(20) [CONFIRMED|CANCELLED]
+    * created_at : TIMESTAMPTZ [NOT NULL]
+    * updated_at : TIMESTAMPTZ [NOT NULL]
+  }
+
+  note right of bookings
+    **3NF & Service Isolation**
+    • No cross-DB FK to flight-db
+    • total_price_minor stores booking-time
+      price snapshot (no duplicate unit price)
+    • passenger_name & passenger_email
+      belong to booking snapshot, not user_id
+  end note
+}
+
+' Physical FKs inside flight-db
+airlines ||--o{ flights : "operates\n(airline_code)"
+airports ||--o{ flights : "departs from\n(origin_iata)"
+airports ||--o{ flights : "arrives at\n(destination_iata)"
+flights ||--o{ seat_reservations : "reserves seats\n(flight_id)"
+
+' Logical cross-service references (no physical FK across DBs)
+flights ||..o{ bookings : "logical ref\n(flight_id via gRPC)"
+seat_reservations |o..|| bookings : "idempotency key\n(booking_id)"
+
+@enduml

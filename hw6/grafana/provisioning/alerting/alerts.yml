@@ -1,0 +1,87 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: warehouse_consumer_alerts
+    folder: Warehouse
+    interval: 10s
+    rules:
+      - uid: consumer_lag_high
+        title: ConsumerLagHigh
+        condition: C
+        for: 10s
+        noDataState: OK
+        execErrState: Alerting
+        isPaused: false
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              expr: 'max(label_replace(sum(consumer_lag), "source", "consumer", "", "") or label_replace(sum(kafka_consumer_group_lag{group="warehouse-state-consumer"}), "source", "broker", "", ""))'
+              instant: false
+              range: true
+              intervalMs: 5000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params: []
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 5
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: B
+              refId: C
+              type: threshold
+        annotations:
+          summary: "Warehouse consumer lag exceeds 5 messages"
+          description: "Kafka consumer group warehouse-state-consumer has accumulated lag > 5 messages."
+        labels:
+          severity: warning
+          service: warehouse-consumer

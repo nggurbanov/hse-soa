@@ -1,0 +1,94 @@
+{
+  "type": "record",
+  "name": "WarehouseEvent",
+  "namespace": "com.warehouse.events",
+  "doc": "Smart Warehouse domain event schema (Version 2 — BACKWARD compatible with V1, adds optional supplier_id)",
+  "fields": [
+    {
+      "name": "event_id",
+      "type": "string",
+      "doc": "Globally unique event identifier used for idempotency"
+    },
+    {
+      "name": "event_type",
+      "type": "string",
+      "doc": "One of PRODUCT_RECEIVED, PRODUCT_SHIPPED, PRODUCT_MOVED, PRODUCT_RESERVED, PRODUCT_RELEASED, INVENTORY_COUNTED, ORDER_CREATED, ORDER_COMPLETED"
+    },
+    {
+      "name": "timestamp",
+      "type": "string",
+      "doc": "ISO-8601 UTC event creation timestamp used for out-of-order protection"
+    },
+    {
+      "name": "product_id",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "SKU / product identifier (required for single-product events)"
+    },
+    {
+      "name": "zone_id",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "Source or target warehouse zone identifier"
+    },
+    {
+      "name": "to_zone_id",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "Destination zone identifier for PRODUCT_MOVED events"
+    },
+    {
+      "name": "quantity",
+      "type": ["null", "int"],
+      "default": null,
+      "doc": "Positive item quantity for receive/ship/move/reserve/release events"
+    },
+    {
+      "name": "counted_quantity",
+      "type": ["null", "int"],
+      "default": null,
+      "doc": "Physical inventory count (>= 0) for INVENTORY_COUNTED events"
+    },
+    {
+      "name": "order_id",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "Order identifier for ORDER_CREATED and ORDER_COMPLETED events"
+    },
+    {
+      "name": "items",
+      "type": [
+        "null",
+        {
+          "type": "array",
+          "items": {
+            "type": "record",
+            "name": "OrderItem",
+            "fields": [
+              {
+                "name": "product_id",
+                "type": "string"
+              },
+              {
+                "name": "zone_id",
+                "type": "string"
+              },
+              {
+                "name": "quantity",
+                "type": "int"
+              }
+            ]
+          }
+        }
+      ],
+      "default": null,
+      "doc": "Order line items for ORDER_CREATED events"
+    },
+    {
+      "name": "supplier_id",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "Optional supplier identifier introduced in schema V2 (BACKWARD compatible with V1)"
+    }
+  ]
+}

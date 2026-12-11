@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: "Smart Warehouse Dashboards"
+    orgId: 1
+    folder: "Warehouse"
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

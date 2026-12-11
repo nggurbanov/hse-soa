@@ -1,0 +1,14 @@
+# Exclude generated code so Docker always regenerates it fresh from OpenAPI spec
+internal/generated/
+
+# Exclude local build outputs, docs, and VCS metadata
+bin/
+*.test
+*.out
+coverage.html
+.git/
+.DS_Store
+.env
+README.md
+DEFENSE.md
+scripts/

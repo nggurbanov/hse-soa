@@ -1,0 +1,136 @@
+syntax = "proto3";
+
+package flight.v1;
+
+option go_package = "soa-hw3/gen/flight/v1;flightv1";
+
+import "google/protobuf/timestamp.proto";
+
+// FlightService manages flight schedules, seat inventory, and atomic seat reservations.
+//
+// Authentication:
+//   All RPC methods require the `x-api-key` gRPC metadata header matching GRPC_API_KEY.
+//   Missing or invalid credentials return codes.Unauthenticated.
+//
+// Documented gRPC Error Codes:
+//   - INVALID_ARGUMENT:    Malformed UUID, empty origin/destination, seat_count <= 0, or invalid update payload.
+//   - UNAUTHENTICATED:     Missing or invalid x-api-key metadata header.
+//   - NOT_FOUND:           Flight or seat reservation does not exist.
+//   - RESOURCE_EXHAUSTED:  Insufficient available_seats to satisfy ReserveSeats.
+//   - FAILED_PRECONDITION: Flight is not SCHEDULED, reservation state conflict, or mismatched idempotent booking_id.
+//   - UNAVAILABLE:         Upstream service or database temporarily unavailable (safe to retry).
+//   - DEADLINE_EXCEEDED:   RPC timed out (safe to retry; ReserveSeats & ReleaseReservation are idempotent by booking_id).
+service FlightService {
+  // SearchFlights returns SCHEDULED flights matching origin, destination, and optional UTC departure date.
+  rpc SearchFlights(SearchFlightsRequest) returns (SearchFlightsResponse);
+
+  // GetFlight returns a single flight by its UUID.
+  rpc GetFlight(GetFlightRequest) returns (GetFlightResponse);
+
+  // ReserveSeats atomically decrements available_seats and creates an ACTIVE reservation.
+  // Idempotent by booking_id: repeated calls with the same (booking_id, flight_id, seat_count)
+  // return the existing ACTIVE reservation without double-deducting seats.
+  rpc ReserveSeats(ReserveSeatsRequest) returns (ReserveSeatsResponse);
+
+  // ReleaseReservation atomically transitions an ACTIVE reservation to RELEASED and restores available_seats.
+  // Idempotent by booking_id: repeated calls for an already RELEASED reservation succeed without double-restoring.
+  rpc ReleaseReservation(ReleaseReservationRequest) returns (ReleaseReservationResponse);
+
+  // UpdateFlight updates mutable flight attributes (price or status) and invalidates cached entries.
+  rpc UpdateFlight(UpdateFlightRequest) returns (UpdateFlightResponse);
+}
+
+enum FlightStatus {
+  FLIGHT_STATUS_UNSPECIFIED = 0;
+  FLIGHT_STATUS_SCHEDULED = 1;
+  FLIGHT_STATUS_DEPARTED = 2;
+  FLIGHT_STATUS_CANCELLED = 3;
+  FLIGHT_STATUS_COMPLETED = 4;
+}
+
+enum ReservationStatus {
+  RESERVATION_STATUS_UNSPECIFIED = 0;
+  RESERVATION_STATUS_ACTIVE = 1;
+  RESERVATION_STATUS_RELEASED = 2;
+  RESERVATION_STATUS_EXPIRED = 3;
+}
+
+message Flight {
+  string id = 1;
+  string flight_number = 2;
+  string airline_code = 3;
+  string airline_name = 4;
+  string origin_iata = 5;
+  string origin_city = 6;
+  string destination_iata = 7;
+  string destination_city = 8;
+  google.protobuf.Timestamp departure_time = 9;
+  google.protobuf.Timestamp arrival_time = 10;
+  int32 total_seats = 11;
+  int32 available_seats = 12;
+  // Price per seat in minor currency units (e.g., kopecks: 550000 = 5500.00 RUB).
+  int64 price_minor = 13;
+  string currency = 14;
+  FlightStatus status = 15;
+}
+
+message SeatReservation {
+  string id = 1;
+  string flight_id = 2;
+  string booking_id = 3;
+  int32 seat_count = 4;
+  ReservationStatus status = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+}
+
+message SearchFlightsRequest {
+  // 3-letter IATA origin airport code (e.g., "SVO"). Required.
+  string origin = 1;
+  // 3-letter IATA destination airport code (e.g., "LED"). Required.
+  string destination = 2;
+  // Optional departure date (UTC calendar date is extracted from this timestamp).
+  google.protobuf.Timestamp date = 3;
+}
+
+message SearchFlightsResponse {
+  repeated Flight flights = 1;
+}
+
+message GetFlightRequest {
+  string flight_id = 1;
+}
+
+message GetFlightResponse {
+  Flight flight = 1;
+}
+
+message ReserveSeatsRequest {
+  string flight_id = 1;
+  string booking_id = 2;
+  int32 seat_count = 3;
+}
+
+message ReserveSeatsResponse {
+  SeatReservation reservation = 1;
+  int32 remaining_seats = 2;
+}
+
+message ReleaseReservationRequest {
+  string booking_id = 1;
+}
+
+message ReleaseReservationResponse {
+  SeatReservation reservation = 1;
+  int32 remaining_seats = 2;
+}
+
+message UpdateFlightRequest {
+  string flight_id = 1;
+  optional int64 price_minor = 2;
+  optional FlightStatus status = 3;
+}
+
+message UpdateFlightResponse {
+  Flight flight = 1;
+}

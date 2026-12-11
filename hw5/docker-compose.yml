@@ -1,0 +1,327 @@
+name: soa-hw5
+
+services:
+  # ===========================================================================
+  # Fault-Tolerant 2-Broker Kafka KRaft Cluster + Topic Init + Schema Registry
+  # ===========================================================================
+  kafka-1:
+    image: confluentinc/cp-kafka:7.7.1
+    hostname: kafka-1
+    ports:
+      - "29092:29092"
+    environment:
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka-1:9093"
+      KAFKA_LISTENERS: "PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:29092"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka-1:9092,EXTERNAL://localhost:29092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 2
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 2
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 2
+      KAFKA_MIN_INSYNC_REPLICAS: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+    volumes:
+      - kafka_1_data:/var/lib/kafka/data
+    networks:
+      - cinema-net
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  kafka-2:
+    image: confluentinc/cp-kafka:7.7.1
+    hostname: kafka-2
+    ports:
+      - "29093:29093"
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+    environment:
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+      KAFKA_NODE_ID: 2
+      KAFKA_PROCESS_ROLES: "broker"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka-1:9093"
+      KAFKA_LISTENERS: "PLAINTEXT://0.0.0.0:9092,EXTERNAL://0.0.0.0:29093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka-2:9092,EXTERNAL://localhost:29093"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 2
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 2
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 2
+      KAFKA_MIN_INSYNC_REPLICAS: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+    volumes:
+      - kafka_2_data:/var/lib/kafka/data
+    networks:
+      - cinema-net
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  kafka-init:
+    image: confluentinc/cp-kafka:7.7.1
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - cinema-net
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        echo "Creating Kafka topic 'movie-events' (3 partitions, RF=2, min.insync.replicas=1)..."
+        kafka-topics --bootstrap-server kafka-1:9092,kafka-2:9092 \
+          --create --if-not-exists \
+          --topic movie-events \
+          --partitions 3 \
+          --replication-factor 2 \
+          --config min.insync.replicas=1 \
+          --config retention.ms=1209600000
+        kafka-topics --bootstrap-server kafka-1:9092,kafka-2:9092 \
+          --describe --topic movie-events
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.7.1
+    hostname: schema-registry
+    ports:
+      - "8091:8081"
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: "schema-registry"
+      SCHEMA_REGISTRY_LISTENERS: "http://0.0.0.0:8081"
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: "PLAINTEXT://kafka-1:9092,PLAINTEXT://kafka-2:9092"
+      SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: 2
+    networks:
+      - cinema-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8081/subjects >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # ===========================================================================
+  # OLAP Storage (ClickHouse) + OLTP Aggregates Store (PostgreSQL) + S3 (MinIO)
+  # ===========================================================================
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    hostname: clickhouse
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      schema-registry:
+        condition: service_healthy
+    environment:
+      CLICKHOUSE_DB: "cinema"
+      CLICKHOUSE_USER: "analytics"
+      CLICKHOUSE_PASSWORD: "analytics_password"
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - ./clickhouse/init/01_init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - ./clickhouse/users.d/avro.xml:/etc/clickhouse-server/users.d/avro.xml:ro
+      - ./clickhouse/config.d/kafka.xml:/etc/clickhouse-server/config.d/kafka.xml:ro
+      - clickhouse_data:/var/lib/clickhouse
+    networks:
+      - cinema-net
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user analytics --password analytics_password --query 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  postgres:
+    image: postgres:16-alpine
+    hostname: postgres
+    ports:
+      - "5435:5432"
+    environment:
+      POSTGRES_DB: "cinema_analytics"
+      POSTGRES_USER: "analytics"
+      POSTGRES_PASSWORD: "analytics_password"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - cinema-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U analytics -d cinema_analytics"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  minio:
+    image: bitnamilegacy/minio:latest
+    hostname: minio
+    ports:
+      - "9010:9000"
+      - "9011:9001"
+    environment:
+      MINIO_ROOT_USER: "minioadmin"
+      MINIO_ROOT_PASSWORD: "minioadmin"
+      MINIO_DEFAULT_BUCKETS: "movie-analytics"
+      MINIO_API_PORT_NUMBER: "9000"
+      MINIO_CONSOLE_PORT_NUMBER: "9001"
+    volumes:
+      - minio_data:/bitnami/minio/data
+    networks:
+      - cinema-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/minio/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  # ===========================================================================
+  # Visualization (Grafana — queries ONLY ClickHouse materialized aggregates)
+  # ===========================================================================
+  grafana:
+    image: grafana/grafana:11.2.2
+    hostname: grafana
+    ports:
+      - "3005:3000"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_USER: "admin"
+      GF_SECURITY_ADMIN_PASSWORD: "admin"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_INSTALL_PLUGINS: "grafana-clickhouse-datasource"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: "/etc/grafana/dashboards/cinema_analytics.json"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    networks:
+      - cinema-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health | grep -q ok || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 60s
+
+  # ===========================================================================
+  # Application Microservices (Python 3.11)
+  # ===========================================================================
+  movie-service:
+    build:
+      context: .
+      dockerfile: services/movie-service/Dockerfile
+    hostname: movie-service
+    ports:
+      - "8085:8085"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      schema-registry:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    environment:
+      PORT: "8085"
+      LOG_LEVEL: "INFO"
+      KAFKA_BOOTSTRAP_SERVERS: "kafka-1:9092,kafka-2:9092"
+      KAFKA_TOPIC: "movie-events"
+      SCHEMA_REGISTRY_URL: "http://schema-registry:8081"
+      AVRO_SCHEMA_PATH: "/app/schemas/movie_event.avsc"
+      AUTO_SEED_DAYS: "14"
+      AUTO_SEED_USERS_PER_DAY: "30"
+      AUTO_SEED_DELAY_SECONDS: "3"
+    networks:
+      - cinema-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8085/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  aggregation-service:
+    build:
+      context: .
+      dockerfile: services/aggregation-service/Dockerfile
+    hostname: aggregation-service
+    ports:
+      - "8086:8086"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      movie-service:
+        condition: service_healthy
+    environment:
+      PORT: "8086"
+      LOG_LEVEL: "INFO"
+      CLICKHOUSE_HOST: "clickhouse"
+      CLICKHOUSE_PORT: "8123"
+      CLICKHOUSE_DB: "cinema"
+      CLICKHOUSE_USER: "analytics"
+      CLICKHOUSE_PASSWORD: "analytics_password"
+      POSTGRES_DSN: "postgresql://analytics:analytics_password@postgres:5432/cinema_analytics"
+      S3_ENDPOINT_URL: "http://minio:9000"
+      S3_ACCESS_KEY: "minioadmin"
+      S3_SECRET_KEY: "minioadmin"
+      S3_BUCKET: "movie-analytics"
+      S3_REGION: "us-east-1"
+      AGGREGATION_INTERVAL_SECONDS: "300"
+      EXPORT_CRON_HOUR: "0"
+      EXPORT_CRON_MINUTE: "15"
+      AUTO_BACKFILL_ON_STARTUP: "true"
+      AUTO_BACKFILL_DAYS: "14"
+      STARTUP_WAIT_SECONDS: "10"
+    networks:
+      - cinema-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8086/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+networks:
+  cinema-net:
+    driver: bridge
+
+volumes:
+  kafka_1_data:
+  kafka_2_data:
+  clickhouse_data:
+  postgres_data:
+  minio_data:
+  grafana_data:

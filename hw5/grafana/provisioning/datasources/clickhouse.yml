@@ -1,0 +1,18 @@
+apiVersion: 1
+
+datasources:
+  - name: ClickHouse
+    uid: clickhouse-cinema
+    type: grafana-clickhouse-datasource
+    access: proxy
+    isDefault: true
+    editable: true
+    jsonData:
+      defaultDatabase: cinema
+      host: clickhouse
+      port: 8123
+      protocol: http
+      username: analytics
+      tlsSkipVerify: true
+    secureJsonData:
+      password: analytics_password

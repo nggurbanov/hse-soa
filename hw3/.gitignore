@@ -1,0 +1,22 @@
+# Binaries
+bin/
+*.exe
+*.out
+*.test
+
+# Coverage
+coverage.out
+coverage.html
+
+# Local tools
+.tools/
+
+# OS & IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Env overrides
+.env
+.env.local

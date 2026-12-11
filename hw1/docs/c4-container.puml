@@ -1,0 +1,90 @@
+@startuml C4_Container_Marketplace
+!include <C4/C4_Container>
+
+LAYOUT_TOP_DOWN()
+SHOW_PERSON_OUTLINE()
+
+title C4 Container Diagram — Архитектура маркетплейса (6 доменных микросервисов + API Gateway + Kafka)
+
+AddRelTag("sync", $textColor="#1B4F72", $lineColor="#1B4F72", $lineStyle=SolidLine(), $legendText="Синхронное взаимодействие (HTTPS / REST / gRPC)")
+AddRelTag("async", $textColor="#6C3483", $lineColor="#6C3483", $lineStyle=DashedLine(), $legendText="Асинхронное взаимодействие (Apache Kafka)")
+AddRelTag("db", $textColor="#566573", $lineColor="#566573", $lineStyle=SolidLine(), $legendText="Приватный доступ к БД (Database-per-Service)")
+
+AddContainerTag("gateway", $bgColor="#1F618D", $fontColor="#FFFFFF", $borderColor="#154360", $legendText="API Gateway")
+AddContainerTag("broker", $bgColor="#6C3483", $fontColor="#FFFFFF", $borderColor="#4A235A", $legendText="Брокер сообщений")
+
+Person(buyer, "Покупатель", "Просматривает персонализированную ленту и каталог, оформляет и оплачивает заказы")
+Person(seller, "Продавец", "Размещает товары, управляет ценами, категориями и остатками")
+
+System_Boundary(marketplace, "Marketplace Platform") {
+
+    Container(api_gateway, "API Gateway", "Go / Envoy", "Единая точка входа: маршрутизация, валидация JWT, rate limiting, сбор телеметрии просмотров", $tags="gateway")
+
+    Container(user_service, "User Service", "Go, REST / gRPC", "Управление покупателями и продавцами, профили, роли, аутентификация и выпуск JWT / JWKS")
+    Container(catalog_service, "Catalog Service", "Go, REST / gRPC", "Управление товарным каталогом продавцов: карточки, категории, цены, остатки и резерв")
+    Container(feed_service, "Feed & Recommendation Service", "Go, REST + Kafka Consumer", "Персонализированная лента товаров: веса категорий/интересов, cold-start fallback, read-projection каталога")
+    Container(order_service, "Order Service", "Go, REST / gRPC + Kafka", "Оформление заказов (checkout), конечный автомат статусов, история заказов, Outbox")
+    Container(payment_service, "Payment Service", "Go, REST + Kafka", "Расчёт и учёт платежей (ledger), идемпотентность, интеграция с внешним PSP")
+    Container(notification_service, "Notification Service", "Go, Kafka Consumer", "Отправка уведомлений о статусах заказов, шаблоны, ретраи и журнал доставки")
+
+    ContainerQueue(kafka, "Apache Kafka", "Event Streaming Platform", "Шина доменных событий: OrderCreated, PaymentCompleted, PaymentFailed, OrderStatusChanged, ProductViewed, CatalogUpdated", $tags="broker")
+
+    ContainerDb(users_db, "users_db", "PostgreSQL", "Пользователи, роли, профили, учётные данные")
+    ContainerDb(catalog_db, "catalog_db", "PostgreSQL", "Товары, категории, цены, остатки, резервы")
+    ContainerDb(feed_db, "feed_db", "PostgreSQL", "Профили интересов пользователей, read-projection каталога, популярные товары")
+    ContainerDb(feed_cache, "feed_cache", "Redis", "Кэш персонализированной ленты и топ-подборок (cold-start)")
+    ContainerDb(orders_db, "orders_db", "PostgreSQL", "Заказы, позиции, статусы, история переходов, outbox-события")
+    ContainerDb(payments_db, "payments_db", "PostgreSQL", "Платежи, финансовый ledger, ключи идемпотентности")
+    ContainerDb(notifications_db, "notifications_db", "PostgreSQL", "Шаблоны сообщений, настройки каналов, журнал доставки")
+}
+
+System_Ext(psp, "External Payment Provider (PSP)", "Внешний платёжный шлюз: обработка оплат, возвратов и webhook-уведомлений")
+System_Ext(notify_gw, "Push / Email / SMS Gateways", "Внешние провайдеры доставки Push (FCM/APNs), Email (SMTP/API) и SMS")
+
+' --- Actors -> API Gateway ---
+Rel(buyer, api_gateway, "Лента, каталог, оформление и оплата заказов", "HTTPS / REST", $tags="sync")
+Rel(seller, api_gateway, "Управление товарами, ценами и остатками", "HTTPS / REST", $tags="sync")
+
+' --- API Gateway -> Domain Services (Sync) ---
+Rel(api_gateway, user_service, "Аутентификация, получение JWKS / профилей", "gRPC / REST", $tags="sync")
+Rel(api_gateway, catalog_service, "CRUD товаров и чтение карточек", "REST", $tags="sync")
+Rel(api_gateway, feed_service, "Получение персонализированной ленты", "REST", $tags="sync")
+Rel(api_gateway, order_service, "Создание и просмотр заказов", "REST", $tags="sync")
+Rel(api_gateway, payment_service, "Инициация оплаты и статус платежа", "REST", $tags="sync")
+
+' --- API Gateway -> Kafka (Async telemetry) ---
+Rel(api_gateway, kafka, "Публикует ProductViewed", "Kafka", $tags="async")
+
+' --- Service -> Service (Sync) ---
+Rel(order_service, catalog_service, "Проверка цены, наличия и резерв остатков при checkout", "gRPC", $tags="sync")
+
+' --- Services <-> Kafka (Async) ---
+Rel(catalog_service, kafka, "Публикует CatalogUpdated", "Kafka", $tags="async")
+Rel(order_service, kafka, "Публикует OrderCreated, OrderStatusChanged", "Kafka", $tags="async")
+Rel(payment_service, kafka, "Публикует PaymentCompleted, PaymentFailed", "Kafka", $tags="async")
+
+Rel(kafka, payment_service, "Доставляет OrderCreated", "Kafka", $tags="async")
+Rel(kafka, order_service, "Доставляет PaymentCompleted, PaymentFailed", "Kafka", $tags="async")
+Rel(kafka, feed_service, "Доставляет ProductViewed, OrderCreated, CatalogUpdated", "Kafka", $tags="async")
+Rel(kafka, notification_service, "Доставляет OrderStatusChanged", "Kafka", $tags="async")
+
+' --- Database-per-Service (Private DB access only) ---
+Rel(user_service, users_db, "Чтение / запись", "SQL / TCP", $tags="db")
+Rel(catalog_service, catalog_db, "Чтение / запись", "SQL / TCP", $tags="db")
+Rel(feed_service, feed_db, "Чтение / запись", "SQL / TCP", $tags="db")
+Rel(feed_service, feed_cache, "Кэш ленты и популярного", "RESP / TCP", $tags="db")
+Rel(order_service, orders_db, "Чтение / запись", "SQL / TCP", $tags="db")
+Rel(payment_service, payments_db, "Чтение / запись", "SQL / TCP", $tags="db")
+Rel(notification_service, notifications_db, "Чтение / запись", "SQL / TCP", $tags="db")
+
+' --- External Integrations ---
+Rel(payment_service, psp, "Проведение платежа и приём webhook", "HTTPS / REST", $tags="sync")
+Rel(notification_service, notify_gw, "Отправка Push / Email / SMS", "HTTPS / SMTP", $tags="sync")
+
+' --- Layout hints: place external systems cleanly below system boundary ---
+Lay_D(notifications_db, notify_gw)
+Lay_D(payments_db, psp)
+Lay_R(notify_gw, psp)
+
+SHOW_LEGEND()
+@enduml
